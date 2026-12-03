@@ -57,6 +57,11 @@ import {
   parseSignaturePreservationRecord,
   parseSignaturePreservationReport,
   parseSignaturePreservationDeletion,
+  CredentialType,
+  IdentitySession,
+  IdentitySessionResult,
+  parseIdentitySession,
+  parseIdentitySessionResult,
 } from "./models.js";
 import { verifyProof, verifyAuditEventProof } from "./verify.js";
 import { verifyWebhookSignature, WebhookVerifyOptions } from "./webhook.js";
@@ -107,6 +112,29 @@ export interface AnchorWaitOptions {
   /** Maximum seconds to wait for proof. Defaults to 660 (11 min). */
   timeoutSecs?: number;
   /** Polling interval in seconds. Defaults to 15. */
+  pollIntervalSecs?: number;
+}
+
+export interface IdentitySessionOptions {
+  /** Claim names to request instead of the default set; every one must be presented. */
+  claims?: string[];
+  /**
+   * Same-device flow (recommended): your https page the wallet returns the user to, with
+   * `#response_code=…` appended. The result is then only released with that code.
+   */
+  redirectUri?: string;
+  /** `DIRECT_POST_JWT` (default, encrypted, HAIP) or `DIRECT_POST`. */
+  responseMode?: "DIRECT_POST_JWT" | "DIRECT_POST";
+  /** OpenID4VP transaction data the wallet signs into the presentation. */
+  transactionData?: Array<Record<string, unknown>>;
+}
+
+export interface IdentitySessionWaitOptions {
+  /** For a session created with `redirectUri`: the `response_code` from the redirect. */
+  responseCode?: string;
+  /** Maximum seconds to wait. Defaults to 330 — a session ends by itself after 5 minutes. */
+  timeoutSecs?: number;
+  /** Polling interval in seconds. Defaults to 2. */
   pollIntervalSecs?: number;
 }
 
@@ -884,6 +912,68 @@ export class TrustBeat {
   }
 
   /** A request whose success body is binary (ZIP, PDF); errors are mapped as in requestOnce. */
+  // ── EU Digital Identity Verification (EUDI Wallet) ─────────────────────────
+
+  /**
+   * Start an OpenID4VP 1.0 session asking the user's EU Digital Identity Wallet for a credential.
+   * `credTypes`: `SD_JWT_VC` (EUDI PID as SD-JWT VC), `PID_MDOC` (PID as ISO mdoc), `MDL_CBOR`
+   * (mobile driving licence), `JWT_VC`; with several, the wallet presents any one. An unknown type
+   * or claim name is a TrustBeatError (HTTP 400, code `invalid_request`).
+   */
+  async createIdentitySession(
+    credTypes: CredentialType[],
+    options: IdentitySessionOptions = {},
+  ): Promise<IdentitySession> {
+    if (credTypes.length === 0) throw new Error("credTypes must name at least one credential type");
+    const body: Record<string, unknown> = { cred_types: credTypes };
+    if (options.claims !== undefined) body.claims = options.claims;
+    if (options.redirectUri !== undefined) body.redirect_uri = options.redirectUri;
+    if (options.responseMode !== undefined) body.response_mode = options.responseMode;
+    if (options.transactionData !== undefined) body.transaction_data = options.transactionData;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return parseIdentitySession(await this.request<any>("POST", "/identity/sessions", body));
+  }
+
+  /**
+   * The current state of an identity session, with the verified claims once it is completed.
+   * A completed same-device session needs `responseCode` (from the redirect's fragment); without
+   * it this is a TrustBeatError with status 403 and code `response_code_required`.
+   */
+  async getIdentitySession(
+    sessionId: string,
+    options: { responseCode?: string } = {},
+  ): Promise<IdentitySessionResult> {
+    const q = options.responseCode !== undefined ? `?response_code=${encodeURIComponent(options.responseCode)}` : "";
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data = await this.request<any>("GET", `/identity/sessions/${encodeURIComponent(sessionId)}${q}`);
+    return parseIdentitySessionResult(data);
+  }
+
+  /**
+   * Poll until the session is no longer PENDING, then return it — completed, failed or expired;
+   * check `verified`. Meant for the cross-device (QR) flow; for same-device read the result on your
+   * redirect page with the `response_code` instead. Throws a TimeoutError if still pending.
+   */
+  async identitySessionWait(
+    sessionId: string,
+    options: IdentitySessionWaitOptions = {},
+  ): Promise<IdentitySessionResult> {
+    const timeoutSecs = options.timeoutSecs ?? 330;
+    const pollIntervalSecs = options.pollIntervalSecs ?? 2;
+    const deadline = Date.now() + timeoutSecs * 1000;
+    while (true) {
+      const result = await this.getIdentitySession(sessionId, { responseCode: options.responseCode });
+      if (result.finished) return result;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw Object.assign(new Error(`identitySessionWait timed out after ${timeoutSecs}s`), {
+          name: "TimeoutError",
+        });
+      }
+      await this.sleep(Math.min(pollIntervalSecs * 1000, remaining));
+    }
+  }
+
   private async requestBinary(method: string, path: string, body?: unknown): Promise<Uint8Array> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.apiKey}` };
     if (body !== undefined) headers["Content-Type"] = "application/json";

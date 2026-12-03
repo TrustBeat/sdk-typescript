@@ -6,7 +6,9 @@
  */
 
 export { TrustBeat, MAX_BATCH_SIZE } from "./client.js";
-export type { TrustBeatOptions, AnchorOptions, AnchorWaitOptions } from "./client.js";
+export type {
+  TrustBeatOptions, AnchorOptions, AnchorWaitOptions, IdentitySessionOptions, IdentitySessionWaitOptions,
+} from "./client.js";
 
 export type {
   AnchorJob, AnchorProof, ProofStep,
@@ -17,6 +19,7 @@ export type {
   LogAnchorJob, LogStatus, LogAnchorListItem, LogProof,
   SignaturePreservationRecord, SignaturePreservationStep, SignaturePreservationReport,
   SignaturePreservationDeletion,
+  CredentialType, IdentitySession, IdentitySessionState, IdentitySessionResult,
 } from "./models.js";
 
 export {

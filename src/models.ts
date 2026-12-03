@@ -740,3 +740,63 @@ export function parseSignaturePreservationReport(d: any): SignaturePreservationR
     raw: d,
   };
 }
+
+// ── EU Digital Identity Verification (EUDI Wallet) ────────────────────────────
+
+/** Credentials an identity session can ask for. */
+export type CredentialType = "SD_JWT_VC" | "PID_MDOC" | "MDL_CBOR" | "JWT_VC";
+
+/** PENDING until the wallet answers; then COMPLETED or FAILED — or EXPIRED after 5 minutes. */
+export type IdentitySessionState = "PENDING" | "COMPLETED" | "FAILED" | "EXPIRED";
+
+/**
+ * A new OpenID4VP session. Show `qrCodePayload` (an `openid4vp://` link) as a QR code for
+ * cross-device, or open it on the user's phone for same-device (with `redirectUri`).
+ */
+export interface IdentitySession {
+  id: string;
+  qrCodePayload: string;
+  /** ISO 8601. */
+  expiresAt: string;
+  state: IdentitySessionState;
+  /** TrustBeat's verifier id, `x509_hash:…`. */
+  clientId?: string;
+  requestUri?: string;
+  responseMode?: "DIRECT_POST_JWT" | "DIRECT_POST";
+}
+
+/**
+ * The state of an identity session. `claims` holds the verified, typed claims of a completed
+ * session (objects and arrays for structured PID claims such as `address`); `reason` the
+ * FailureReason of a failed one (e.g. `UNTRUSTED_ISSUER`, `WALLET_ERROR` when the user declined).
+ */
+export interface IdentitySessionResult {
+  id: string;
+  state: IdentitySessionState;
+  status?: "SUCCESS" | "FAILURE";
+  claims?: Record<string, unknown>;
+  reason?: string;
+  /** True when the wallet presented a credential that passed every check. */
+  verified: boolean;
+  /** True once the session no longer waits for the wallet. */
+  finished: boolean;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function parseIdentitySession(d: any): IdentitySession {
+  return {
+    id: d.session_id, qrCodePayload: d.qr_code_payload, expiresAt: d.expires_at, state: d.state,
+    clientId: d.client_id, requestUri: d.request_uri, responseMode: d.response_mode,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function parseIdentitySessionResult(d: any): IdentitySessionResult {
+  const r = d.result ?? {};
+  return {
+    id: d.session_id, state: d.state, status: r.status, claims: r.claims, reason: r.reason,
+    verified: d.state === "COMPLETED" && r.status === "SUCCESS",
+    finished: d.state !== "PENDING",
+  };
+}
+
